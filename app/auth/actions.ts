@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { checkLoginAllowed, recordLoginFailure } from "@/lib/rate-limit";
 
 export type AuthFormState = {
   error?: string;
@@ -66,9 +67,20 @@ export async function logIn(
   }
 
   const supabase = await createClient();
+
+  // Supabase only sees our server's IP, so we limit failed attempts per visitor ourselves.
+  const limit = await checkLoginAllowed(supabase, parsed.data.email);
+  if (limit === "limited") {
+    return { error: "Too many failed attempts. Please wait 15 minutes and try again." };
+  }
+  if (limit === "error") {
+    return { error: "Log-in is temporarily unavailable. Please try again later." };
+  }
+
   const { error } = await supabase.auth.signInWithPassword(parsed.data);
 
   if (error) {
+    await recordLoginFailure(supabase, parsed.data.email);
     // Same message for wrong email or wrong password, so accounts can't be probed.
     return { error: "Incorrect email or password." };
   }
