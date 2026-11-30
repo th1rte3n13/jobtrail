@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { parseAdvert } from "@/lib/ai/advert-parser";
+import { claimAdvertParse } from "@/lib/rate-limit";
 import {
   MAX_ADVERT_CHARS,
   extractedToFormValues,
@@ -41,6 +42,21 @@ export async function extractFromAdvert(
       error: parsed.error.issues[0]?.message ?? "Invalid advert.",
       // Hand back what fits so the textarea isn't wiped; anything longer is cut by the browser anyway.
       advertText: typeof raw === "string" ? raw.slice(0, MAX_ADVERT_CHARS) : "",
+    };
+  }
+
+  // Each read costs money, so cap how often one user can call Claude. Fails closed if the check errors.
+  const limit = await claimAdvertParse(supabase);
+  if (limit === "limited") {
+    return {
+      error: "You've reached the limit for reading adverts. Please try again later, or fill in the details yourself.",
+      advertText: parsed.data,
+    };
+  }
+  if (limit === "error") {
+    return {
+      error: "Sorry, we couldn't read that advert. Please try again, or fill in the details yourself.",
+      advertText: parsed.data,
     };
   }
 
